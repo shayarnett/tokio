@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 
 /// Maximum number of cached cell pointers per size class.
-const MAX_CACHED_PER_SIZE: usize = 256;
+const MAX_CACHED_PER_SIZE: usize = 16384;
 
 /// Maximum number of distinct size classes to track.
 const MAX_SIZE_CLASSES: usize = 8;

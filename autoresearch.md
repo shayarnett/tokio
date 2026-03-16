@@ -85,8 +85,34 @@ Reduce the number of heap allocations in Tokio's task spawn/run lifecycle. Each 
 ### Field-by-field write — DISCARDED
 - Writing Cell fields directly to cached memory (avoiding stack copy). Within noise.
 
-### Remaining throughput bottlenecks
-- Atomic state transitions: ~6 atomics per task lifecycle (unavoidable for correctness)
-- TLS accesses: scheduler dispatch, task ID, cell cache — ~4-5 per spawn+poll cycle
-- Sharded list lock: OwnedTasks.bind/release even on current_thread
-- panic::catch_unwind overhead in poll/complete paths
+### Remaining throughput bottlenecks (cannot easily optimize further)
+- **Atomic state transitions**: ~6 atomics per task lifecycle (correctness requirement)
+- **TLS accesses**: scheduler, task ID, coop budget, cell cache — ~5-7 per cycle
+- **Sharded list lock**: OwnedTasks.bind/release (needed for remote spawn)
+- **panic::catch_unwind**: 3 in complete(), 2 in poll_future()
+- **Coop budget**: JoinHandle.poll does TLS budget check per poll
+- **Queue depth metrics**: AtomicUsize::store on every push/pop
+
+## Telemetry Report: Arena Suitability Analysis
+
+### Cross-Await Survival
+
+**Task Cell memory**: Lives across awaits (holds future state machine). Cross-await survival = 100%. NOT an arena candidate. BUT the cell cache provides arena-like recycling.
+
+**Benchmark results** (30k tasks across 4 scenarios):
+
+| Metric | No cache | With cache | Change |
+|--------|----------|------------|--------|
+| total_allocs | 30,008 | 10 | -99.97% |
+| bytes (trivial) | 1,360,000 | 0 | -100% |
+| bytes (yield) | 2,641,984 | 1,984 | -99.9% |
+| allocs/task | 1.00 | 0.00 | -100% |
+
+### Decision Matrix
+| Pattern | Strategy | Rationale |
+|---------|----------|-----------|
+| Repeated task spawning | **Cell cache** | Zero-alloc steady state |
+| Large futures (>16KB) | Box::pin + cache | Box::pin separate, Cell cached |
+| Callback handlers | Avoid Box::pin | Biggest real-world alloc source |
+| Cross-await buffers | **Owned** | Must survive await boundaries |
+| Parse/format (no await) | **Arena** | If ≥90% bytes don't cross await |

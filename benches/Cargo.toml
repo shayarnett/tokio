@@ -106,5 +106,10 @@ name = "remote_spawn"
 path = "remote_spawn.rs"
 harness = false
 
+[[bench]]
+name = "alloc_bench"
+path = "alloc_bench.rs"
+harness = false
+
 [lints]
 workspace = true

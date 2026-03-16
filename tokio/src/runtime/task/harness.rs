@@ -271,12 +271,22 @@ where
         // are allowed to be dangling after their last use, even if the
         // reference has not yet gone out of scope.
         unsafe {
-            // Drop the cell's contents in place, then try to cache the memory.
             let cell_ptr = self.cell.as_ptr();
-            // Use static layout computation (known at compile time) instead of
-            // for_value which reads from the pointer at runtime.
             let layout = std::alloc::Layout::new::<Cell<T, S>>();
-            std::ptr::drop_in_place(cell_ptr);
+
+            // Instead of drop_in_place on the whole Cell (which would recurse
+            // into every field), selectively drop only the fields that own
+            // heap resources. By the time dealloc runs:
+            //  - Waker is None (cleared during complete/join-handle-drop)
+            //  - Header fields are all Copy/atomic (trivial drop)
+            //  - Linked list pointers are Copy (trivial drop)
+            // The non-trivial drops are:
+            //  - Core::scheduler (Arc<Handle> — atomic ref-count decrement)
+            //  - Core::stage (should be Consumed, but drop for safety)
+            //  - Trailer::hooks (Option<Arc<dyn Fn>> — usually None)
+            std::ptr::drop_in_place(std::ptr::addr_of_mut!((*cell_ptr).core.scheduler));
+            std::ptr::drop_in_place(std::ptr::addr_of_mut!((*cell_ptr).core.stage));
+            std::ptr::drop_in_place(std::ptr::addr_of_mut!((*cell_ptr).trailer.hooks));
 
             let raw_ptr = std::ptr::NonNull::new_unchecked(cell_ptr as *mut u8);
             if !super::cell_cache::try_dealloc(layout, raw_ptr) {

@@ -178,6 +178,7 @@
 //! poll call will notice it when the poll finishes, and the task is cancelled
 //! at that point.
 
+mod cell_cache;
 mod core;
 use self::core::Cell;
 use self::core::Header;

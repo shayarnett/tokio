@@ -227,6 +227,9 @@ pub(super) enum Stage<T: Future> {
 impl<T: Future, S: Schedule> Cell<T, S> {
     /// Allocates a new task cell, containing the header, trailer, and core
     /// structures.
+    ///
+    /// Tries to reuse cached memory from the thread-local cell cache before
+    /// falling back to the global allocator.
     pub(super) fn new(
         future: T,
         scheduler: S,
@@ -253,7 +256,8 @@ impl<T: Future, S: Schedule> Cell<T, S> {
         #[cfg(all(tokio_unstable, feature = "tracing"))]
         let tracing_id = future.id();
         let vtable = raw::vtable::<T, S>();
-        let result = Box::new(Cell {
+
+        let cell_value = Cell {
             trailer: Trailer::new(scheduler.hooks()),
             header: new_header(
                 state,
@@ -270,7 +274,19 @@ impl<T: Future, S: Schedule> Cell<T, S> {
                 #[cfg(tokio_unstable)]
                 spawned_at,
             },
-        });
+        };
+
+        // Try to reuse cached memory from the thread-local cell cache.
+        let layout = std::alloc::Layout::new::<Cell<T, S>>();
+        let result = if let Some(ptr) = super::cell_cache::try_alloc(layout) {
+            unsafe {
+                let cell_ptr = ptr.as_ptr() as *mut Cell<T, S>;
+                std::ptr::write(cell_ptr, cell_value);
+                Box::from_raw(cell_ptr)
+            }
+        } else {
+            Box::new(cell_value)
+        };
 
         #[cfg(debug_assertions)]
         {

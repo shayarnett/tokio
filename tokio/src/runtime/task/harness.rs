@@ -271,7 +271,16 @@ where
         // are allowed to be dangling after their last use, even if the
         // reference has not yet gone out of scope.
         unsafe {
-            drop(Box::from_raw(self.cell.as_ptr()));
+            // Drop the cell's contents in place, then try to cache the memory.
+            let cell_ptr = self.cell.as_ptr();
+            let layout = std::alloc::Layout::for_value(&*cell_ptr);
+            std::ptr::drop_in_place(cell_ptr);
+
+            let raw_ptr = std::ptr::NonNull::new_unchecked(cell_ptr as *mut u8);
+            if !super::cell_cache::try_dealloc(layout, raw_ptr) {
+                // Cache is full or unavailable; actually free the memory.
+                std::alloc::dealloc(raw_ptr.as_ptr(), layout);
+            }
         }
     }
 

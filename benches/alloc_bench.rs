@@ -61,8 +61,8 @@ fn read_counters() -> (u64, u64, u64, u64) {
 }
 
 const NUM_TASKS: usize = 10_000;
-const WARMUP_ITERS: usize = 3;
-const BENCH_ITERS: usize = 10;
+const WARMUP_ITERS: usize = 5;
+const BENCH_ITERS: usize = 20;
 
 async fn trivial_task() -> usize {
     1 + 1

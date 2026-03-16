@@ -25,29 +25,54 @@ struct SizeClass {
 }
 
 struct CellCache {
+    /// Fast path: most recently used size class index. Avoids linear search
+    /// when spawning the same type of task repeatedly (common case).
+    mru_index: usize,
+    mru_size: usize,
+    mru_align: usize,
     classes: Vec<SizeClass>,
 }
 
 impl CellCache {
     const fn new() -> Self {
         CellCache {
+            mru_index: 0,
+            mru_size: 0,
+            mru_align: 0,
             classes: Vec::new(),
         }
     }
 
-    fn find_class_mut(&mut self, layout: Layout) -> Option<&mut SizeClass> {
-        self.classes
-            .iter_mut()
-            .find(|c| c.layout.size() == layout.size() && c.layout.align() == layout.align())
-    }
-
+    #[inline(always)]
     fn alloc(&mut self, layout: Layout) -> Option<NonNull<u8>> {
-        self.find_class_mut(layout)
-            .and_then(|class| class.ptrs.pop())
+        let size = layout.size();
+        let align = layout.align();
+
+        // Fast path: check MRU size class first
+        if size == self.mru_size && align == self.mru_align {
+            return self.classes[self.mru_index].ptrs.pop();
+        }
+
+        // Slow path: linear search
+        for (i, class) in self.classes.iter_mut().enumerate() {
+            if class.layout.size() == size && class.layout.align() == align {
+                self.mru_index = i;
+                self.mru_size = size;
+                self.mru_align = align;
+                return class.ptrs.pop();
+            }
+        }
+        None
     }
 
+    #[inline(always)]
     fn dealloc(&mut self, layout: Layout, ptr: NonNull<u8>) -> bool {
-        if let Some(class) = self.find_class_mut(layout) {
+        let size = layout.size();
+        let align = layout.align();
+
+        // Fast path: check MRU size class first
+        if size == self.mru_size && align == self.mru_align {
+            let class = &mut self.classes[self.mru_index];
             if class.ptrs.len() < MAX_CACHED_PER_SIZE {
                 class.ptrs.push(ptr);
                 return true;
@@ -55,12 +80,30 @@ impl CellCache {
             return false;
         }
 
+        // Slow path: search for matching class
+        for (i, class) in self.classes.iter_mut().enumerate() {
+            if class.layout.size() == size && class.layout.align() == align {
+                self.mru_index = i;
+                self.mru_size = size;
+                self.mru_align = align;
+                if class.ptrs.len() < MAX_CACHED_PER_SIZE {
+                    class.ptrs.push(ptr);
+                    return true;
+                }
+                return false;
+            }
+        }
+
         // New size class
         if self.classes.len() < MAX_SIZE_CLASSES {
+            let i = self.classes.len();
             self.classes.push(SizeClass {
                 layout,
                 ptrs: vec![ptr],
             });
+            self.mru_index = i;
+            self.mru_size = size;
+            self.mru_align = align;
             return true;
         }
 

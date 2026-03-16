@@ -55,4 +55,21 @@ Reduce the number of heap allocations in Tokio's task spawn/run lifecycle. Each 
 6. **JoinHandle optimization** — lazy allocation of join waker storage
 
 ## What's Been Tried
-(Nothing yet — baseline run pending)
+
+### ✅ Thread-local cell cache (MAJOR WIN)
+- Added `cell_cache.rs` module with per-thread, per-size-class memory recycling
+- Task Cell memory is returned to cache on dealloc instead of freed
+- New tasks check cache before going to global allocator
+- Result: 30,008 → 5 total allocs (-99.98%). Zero allocs per task in steady state.
+- Remaining 5 allocs are cache infrastructure (Vec growth on first use)
+
+### Key findings
+- Tokio's internal task hot path is already nearly allocation-free (1 Box::new per task Cell)
+- The cell cache eliminates that single allocation in steady state
+- `Box::pin(future)` at spawn entry points is an ADDITIONAL allocation for large futures (>2KB debug, >16KB release) — this dominates in production callback handler patterns
+- The poll → complete → dealloc cycle costs ~12.7ns per trivial task (current_thread)
+- Atomic state transitions and thread-local accesses are the remaining hot-path costs
+- Multi-thread scheduler is ~3x slower than current_thread for trivial tasks (cross-thread sync)
+
+### SoA cache layout — DISCARDED
+- Tried struct-of-arrays layout for cache data. No throughput benefit.

@@ -74,6 +74,16 @@ async fn yield_task() -> usize {
     val
 }
 
+/// Simulates a callback-style handler with captured state that survives an await.
+/// This is the pattern where Box::pin typically gets used in production.
+async fn handler_task() -> usize {
+    // Simulate captured state (e.g., request context, buffer, etc.)
+    let buf = [0u8; 512];
+    let val = buf.len();
+    tokio::task::yield_now().await;
+    val
+}
+
 /// Run a benchmark: spawn N tasks, await all. Reuses pre-allocated handles vec.
 fn run_bench<F, Fut>(
     rt: &tokio::runtime::Runtime,
@@ -157,21 +167,31 @@ fn bench_spawn_multi_thread_trivial() -> (f64, u64, u64) {
     run_bench(&rt, trivial_task)
 }
 
+/// Benchmark: spawn N handler-style tasks (512-byte captured state) on current_thread.
+fn bench_spawn_current_thread_handler() -> (f64, u64, u64) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    run_bench(&rt, handler_task)
+}
+
 fn main() {
     let (us1, ac1, ab1) = bench_spawn_current_thread_trivial();
     let (us2, ac2, ab2) = bench_spawn_current_thread_yield();
     let (us3, ac3, ab3) = bench_spawn_multi_thread_trivial();
+    let (us4, ac4, ab4) = bench_spawn_current_thread_handler();
 
     // Per-task metrics
     let allocs_per_task_trivial = ac1 as f64 / NUM_TASKS as f64;
     let bytes_per_task_trivial = ab1 as f64 / NUM_TASKS as f64;
     let allocs_per_task_yield = ac2 as f64 / NUM_TASKS as f64;
     let allocs_per_task_mt = ac3 as f64 / NUM_TASKS as f64;
+    let allocs_per_task_handler = ac4 as f64 / NUM_TASKS as f64;
 
-    // Total allocs across all benchmarks (primary metric)
-    let total_allocs = ac1 + ac2 + ac3;
+    // Total allocs across all benchmarks
+    let total_allocs = ac1 + ac2 + ac3 + ac4;
     // Total time across all benchmarks
-    let total_us = us1 + us2 + us3;
+    let total_us = us1 + us2 + us3 + us4;
 
     // Output METRIC lines for autoresearch
     println!("METRIC total_allocs={total_allocs}");
@@ -185,8 +205,12 @@ fn main() {
     println!("METRIC mt_trivial_us={us3:.0}");
     println!("METRIC mt_trivial_allocs={ac3}");
     println!("METRIC mt_trivial_bytes={ab3}");
+    println!("METRIC ct_handler_us={us4:.0}");
+    println!("METRIC ct_handler_allocs={ac4}");
+    println!("METRIC ct_handler_bytes={ab4}");
     println!("METRIC allocs_per_task_trivial={allocs_per_task_trivial:.2}");
     println!("METRIC bytes_per_task_trivial={bytes_per_task_trivial:.0}");
     println!("METRIC allocs_per_task_yield={allocs_per_task_yield:.2}");
     println!("METRIC allocs_per_task_mt={allocs_per_task_mt:.2}");
+    println!("METRIC allocs_per_task_handler={allocs_per_task_handler:.2}");
 }

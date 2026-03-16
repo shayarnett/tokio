@@ -1,20 +1,18 @@
 # Autoresearch Ideas: Reduce Tokio Task Allocations
 
-## Promising but complex
-- **Adaptive cache sizing**: Instead of fixed 16384 cap, use a watermark that grows/shrinks based on recent allocation patterns. Prevents memory waste during idle periods.
-- **Size-class bucketing**: Instead of exact match on layout, round up to power-of-2 size classes. Allows reuse across similar-sized futures.
-- **Per-runtime cache instead of per-thread**: Move the cache to the runtime scheduler so tasks spawned from one thread can reuse memory freed on another. More complex synchronization.
-- **Inline small tasks**: For futures under 64 bytes, inline them in a pre-allocated ring buffer instead of individual heap allocs.
-- **Cache pre-warming**: When a runtime starts, pre-allocate N task cells based on configured worker count.
-- **Batch alloc/dealloc**: When cache runs out, allocate a slab of N cells at once rather than one-at-a-time Box::new fallback.
+## Allocation reduction (largely solved — 0 allocs/task in steady state)
+- ~~Thread-local cell cache~~ ✅ DONE
+- ~~MRU fast-path~~ ✅ DONE
+- ~~Static Layout::new~~ ✅ DONE
+- **Size-class bucketing**: Round up to power-of-2 size classes. Allows reuse across similar-sized futures. Currently exact-match only — if two future types differ by a few bytes, no reuse.
 
-## Throughput-focused
-- **Reduce atomic ops in trivial task path**: Currently 6+ atomics per task lifecycle. Could use Release-only stores for state transitions on current_thread where there's no contention.
-- **Skip TaskIdGuard in non-debug builds**: The set_current_task_id call is 2 TLS accesses per poll. Could be feature-gated.
-- **Scheduler context caching**: Instead of TLS access via with_scheduler on every schedule/defer call, cache the scheduler pointer in the Cell header for direct access.
-- **Batch task completion**: When polling many tasks that complete immediately, batch the state transitions and deallocs.
+## Throughput (active focus)
+- **Reduce counting allocator overhead**: The global CountingAlloc wrapper adds an atomic load on every alloc/dealloc even when counting is disabled. This inflates ALL timing numbers. Consider making the bench more precise.
+- **Reduce OwnedTasks sharded list overhead on current_thread**: bind/release each lock a mutex. For current_thread (no contention), could use try_lock or a lighter mechanism.
+- **Skip queue_depth metric store**: 2 Relaxed atomic stores per task (push + pop). Could be cfg-gated.
+- **Reduce TLS round-trips in cell cache**: `CACHE.with(...)` closure dispatch on every alloc/dealloc. Consider caching the pointer in a raw thread-local.
 
-## Telemetry (from user spec)
-- Phase/epoch tagging for cross-await survival analysis
-- Sampling allocator wrapper with per-phase metrics
-- Pool hit/miss metrics for future buffer/channel optimization
+## Lower priority
+- Adaptive cache sizing (complex, diminishing returns)
+- Per-runtime cache (complex synchronization for multi-thread)
+- Batch alloc/dealloc (only helps cold-start, not steady state)

@@ -236,7 +236,7 @@ impl<T: Future, S: Schedule> Cell<T, S> {
         state: State,
         task_id: Id,
         #[cfg(tokio_unstable)] spawned_at: &'static Location<'static>,
-    ) -> Box<Cell<T, S>> {
+    ) -> *mut Cell<T, S> {
         // Separated into a non-generic function to reduce LLVM codegen
         fn new_header(
             state: State,
@@ -277,15 +277,16 @@ impl<T: Future, S: Schedule> Cell<T, S> {
         };
 
         // Try to reuse cached memory from the thread-local cell cache.
+        // Returns a raw pointer to avoid Box round-trip overhead.
         let layout = std::alloc::Layout::new::<Cell<T, S>>();
-        let result = if let Some(ptr) = super::cell_cache::try_alloc(layout) {
+        let result: *mut Cell<T, S> = if let Some(ptr) = super::cell_cache::try_alloc(layout) {
             unsafe {
                 let cell_ptr = ptr.as_ptr() as *mut Cell<T, S>;
                 std::ptr::write(cell_ptr, cell_value);
-                Box::from_raw(cell_ptr)
+                cell_ptr
             }
         } else {
-            Box::new(cell_value)
+            Box::into_raw(Box::new(cell_value))
         };
 
         #[cfg(debug_assertions)]
@@ -321,12 +322,12 @@ impl<T: Future, S: Schedule> Cell<T, S> {
             }
             unsafe {
                 check(
-                    &result.header,
-                    &result.trailer,
-                    &result.core.scheduler,
-                    &result.core.task_id,
+                    &(*result).header,
+                    &(*result).trailer,
+                    &(*result).core.scheduler,
+                    &(*result).core.task_id,
                     #[cfg(tokio_unstable)]
-                    &result.core.spawned_at,
+                    &(*result).core.spawned_at,
                 );
             }
         }

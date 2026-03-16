@@ -218,14 +218,14 @@ impl RawTask {
         T: Future,
         S: Schedule,
     {
-        let ptr = Box::into_raw(Cell::<_, S>::new(
+        let ptr = Cell::<_, S>::new(
             task,
             scheduler,
             State::new(),
             id,
             #[cfg(tokio_unstable)]
             _spawned_at.0,
-        ));
+        );
         let ptr = unsafe { NonNull::new_unchecked(ptr.cast()) };
 
         RawTask { ptr }

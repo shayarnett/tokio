@@ -71,5 +71,22 @@ Reduce the number of heap allocations in Tokio's task spawn/run lifecycle. Each 
 - Atomic state transitions and thread-local accesses are the remaining hot-path costs
 - Multi-thread scheduler is ~3x slower than current_thread for trivial tasks (cross-thread sync)
 
+### MRU fast-path in cell cache
+- Added most-recently-used size class tracking to avoid linear search
+- Marginal improvement (~0.7%) for single-type-task workloads
+
+### Static Layout::new in dealloc 
+- Use compile-time `Layout::new::<Cell<T,S>>()` instead of runtime `Layout::for_value()`
+- mt_trivial improved 1647→1526µs (-7.3%)
+
 ### SoA cache layout — DISCARDED
 - Tried struct-of-arrays layout for cache data. No throughput benefit.
+
+### Field-by-field write — DISCARDED
+- Writing Cell fields directly to cached memory (avoiding stack copy). Within noise.
+
+### Remaining throughput bottlenecks
+- Atomic state transitions: ~6 atomics per task lifecycle (unavoidable for correctness)
+- TLS accesses: scheduler dispatch, task ID, cell cache — ~4-5 per spawn+poll cycle
+- Sharded list lock: OwnedTasks.bind/release even on current_thread
+- panic::catch_unwind overhead in poll/complete paths

@@ -74,20 +74,25 @@ async fn yield_task() -> usize {
     val
 }
 
-/// Benchmark: spawn N trivial tasks on current_thread, await all.
-fn bench_spawn_current_thread_trivial() -> (f64, u64, u64) {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
+/// Run a benchmark: spawn N tasks, await all. Reuses pre-allocated handles vec.
+fn run_bench<F, Fut>(
+    rt: &tokio::runtime::Runtime,
+    spawn_fn: F,
+) -> (f64, u64, u64)
+where
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = usize> + Send + 'static,
+{
+    // Pre-allocate handles vec during warmup (outside measurement)
+    let mut handles: Vec<tokio::task::JoinHandle<usize>> = Vec::with_capacity(NUM_TASKS);
 
-    // Warmup
+    // Warmup — also primes the cell cache
     for _ in 0..WARMUP_ITERS {
         rt.block_on(async {
-            let mut handles = Vec::with_capacity(NUM_TASKS);
             for _ in 0..NUM_TASKS {
-                handles.push(tokio::spawn(trivial_task()));
+                handles.push(tokio::spawn(spawn_fn()));
             }
-            for h in handles {
+            for h in handles.drain(..) {
                 let _ = h.await;
             }
         });
@@ -103,11 +108,10 @@ fn bench_spawn_current_thread_trivial() -> (f64, u64, u64) {
         let start = Instant::now();
 
         rt.block_on(async {
-            let mut handles = Vec::with_capacity(NUM_TASKS);
             for _ in 0..NUM_TASKS {
-                handles.push(tokio::spawn(trivial_task()));
+                handles.push(tokio::spawn(spawn_fn()));
             }
-            for h in handles {
+            for h in handles.drain(..) {
                 let _ = h.await;
             }
         });
@@ -128,58 +132,20 @@ fn bench_spawn_current_thread_trivial() -> (f64, u64, u64) {
     )
 }
 
+/// Benchmark: spawn N trivial tasks on current_thread, await all.
+fn bench_spawn_current_thread_trivial() -> (f64, u64, u64) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    run_bench(&rt, trivial_task)
+}
+
 /// Benchmark: spawn N yielding tasks on current_thread, await all.
 fn bench_spawn_current_thread_yield() -> (f64, u64, u64) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-
-    // Warmup
-    for _ in 0..WARMUP_ITERS {
-        rt.block_on(async {
-            let mut handles = Vec::with_capacity(NUM_TASKS);
-            for _ in 0..NUM_TASKS {
-                handles.push(tokio::spawn(yield_task()));
-            }
-            for h in handles {
-                let _ = h.await;
-            }
-        });
-    }
-
-    let mut total_us = 0.0;
-    let mut total_allocs = 0u64;
-    let mut total_alloc_bytes = 0u64;
-
-    for _ in 0..BENCH_ITERS {
-        reset_counters();
-        enable_counting();
-        let start = Instant::now();
-
-        rt.block_on(async {
-            let mut handles = Vec::with_capacity(NUM_TASKS);
-            for _ in 0..NUM_TASKS {
-                handles.push(tokio::spawn(yield_task()));
-            }
-            for h in handles {
-                let _ = h.await;
-            }
-        });
-
-        let elapsed = start.elapsed();
-        disable_counting();
-        let (ac, ab, _, _) = read_counters();
-
-        total_us += elapsed.as_micros() as f64;
-        total_allocs += ac;
-        total_alloc_bytes += ab;
-    }
-
-    (
-        total_us / BENCH_ITERS as f64,
-        total_allocs / BENCH_ITERS as u64,
-        total_alloc_bytes / BENCH_ITERS as u64,
-    )
+    run_bench(&rt, yield_task)
 }
 
 /// Benchmark: spawn N tasks on multi_thread (1 worker), await all.
@@ -188,53 +154,7 @@ fn bench_spawn_multi_thread_trivial() -> (f64, u64, u64) {
         .worker_threads(1)
         .build()
         .unwrap();
-
-    // Warmup
-    for _ in 0..WARMUP_ITERS {
-        rt.block_on(async {
-            let mut handles = Vec::with_capacity(NUM_TASKS);
-            for _ in 0..NUM_TASKS {
-                handles.push(tokio::spawn(trivial_task()));
-            }
-            for h in handles {
-                let _ = h.await;
-            }
-        });
-    }
-
-    let mut total_us = 0.0;
-    let mut total_allocs = 0u64;
-    let mut total_alloc_bytes = 0u64;
-
-    for _ in 0..BENCH_ITERS {
-        reset_counters();
-        enable_counting();
-        let start = Instant::now();
-
-        rt.block_on(async {
-            let mut handles = Vec::with_capacity(NUM_TASKS);
-            for _ in 0..NUM_TASKS {
-                handles.push(tokio::spawn(trivial_task()));
-            }
-            for h in handles {
-                let _ = h.await;
-            }
-        });
-
-        let elapsed = start.elapsed();
-        disable_counting();
-        let (ac, ab, _, _) = read_counters();
-
-        total_us += elapsed.as_micros() as f64;
-        total_allocs += ac;
-        total_alloc_bytes += ab;
-    }
-
-    (
-        total_us / BENCH_ITERS as f64,
-        total_allocs / BENCH_ITERS as u64,
-        total_alloc_bytes / BENCH_ITERS as u64,
-    )
+    run_bench(&rt, trivial_task)
 }
 
 fn main() {

@@ -79,11 +79,22 @@ Reduce the number of heap allocations in Tokio's task spawn/run lifecycle. Each 
 - Use compile-time `Layout::new::<Cell<T,S>>()` instead of runtime `Layout::for_value()`
 - mt_trivial improved 1647→1526µs (-7.3%)
 
+### ✅ Bypass Box abstraction in Cell::new
+- Return `*mut Cell<T,S>` instead of `Box<Cell<T,S>>`, skip Box::from_raw → Box::into_raw round-trip
+- 5108→4391µs (-14%)
+
+### ✅ Selective drop_in_place in dealloc
+- Only drop scheduler (Arc), stage, and hooks — skip trivial Header/Trailer fields
+- 4585→4475µs (-2.4%)
+
 ### SoA cache layout — DISCARDED
 - Tried struct-of-arrays layout for cache data. No throughput benefit.
 
 ### Field-by-field write — DISCARDED
 - Writing Cell fields directly to cached memory (avoiding stack copy). Within noise.
+
+### Vec pre-alloc in cache — DISCARDED
+- Pre-allocating Vec capacity for cache ptrs. Cold-start-only, no steady-state benefit.
 
 ### Remaining throughput bottlenecks (cannot easily optimize further)
 - **Atomic state transitions**: ~6 atomics per task lifecycle (correctness requirement)
@@ -107,6 +118,11 @@ Reduce the number of heap allocations in Tokio's task spawn/run lifecycle. Each 
 | bytes (trivial) | 1,360,000 | 0 | -100% |
 | bytes (yield) | 2,641,984 | 1,984 | -99.9% |
 | allocs/task | 1.00 | 0.00 | -100% |
+| total_us | 5,620 | 4,475 | -20.4% |
+| ct_trivial_us | 768 | 652 | -15.1% |
+| ct_yield_us | 1,058 | 909 | -14.1% |
+| mt_trivial_us | 2,045 | 1,421 | -30.5% |
+| ct_handler_us | 1,750 | 1,493 | -14.7% |
 
 ### Decision Matrix
 | Pattern | Strategy | Rationale |

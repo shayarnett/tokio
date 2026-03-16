@@ -273,7 +273,9 @@ where
         unsafe {
             // Drop the cell's contents in place, then try to cache the memory.
             let cell_ptr = self.cell.as_ptr();
-            let layout = std::alloc::Layout::for_value(&*cell_ptr);
+            // Use static layout computation (known at compile time) instead of
+            // for_value which reads from the pointer at runtime.
+            let layout = std::alloc::Layout::new::<Cell<T, S>>();
             std::ptr::drop_in_place(cell_ptr);
 
             let raw_ptr = std::ptr::NonNull::new_unchecked(cell_ptr as *mut u8);
